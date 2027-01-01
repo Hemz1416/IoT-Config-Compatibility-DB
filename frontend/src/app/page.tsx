@@ -81,13 +81,14 @@ export default function IoTPortalPage() {
     setNotes(notesRes.notes || []);
     setHybridAnalysis(notesRes.hybridAnalysis || null);
     setQueryVectorPreview(notesRes.queryVectorPreview || "");
-    setDbCatalog(dbRes);
+    setDbCatalog(dbRes.error ? null : dbRes);
     setActiveSql(compRes.sql || "");
+    setErrorMsg([devRes, compRes, notesRes, dbRes].find((r) => r.error)?.error || null);
   }
 
   async function refreshDbCatalog() {
     const dbRes = await fetch("/api/database").then((r) => r.json());
-    setDbCatalog(dbRes);
+    setDbCatalog(dbRes.error ? null : dbRes);
   }
 
   async function runVectorSearchWithQuery(qText: string) {
@@ -95,12 +96,14 @@ export default function IoTPortalPage() {
     const res = await fetch(
       `/api/notes?q=${encodeURIComponent(qText)}&anchor=1`
     ).then((r) => r.json());
+    setErrorMsg(res.error || null);
+    if (res.error) return;
     setNotes(res.notes || []);
     setHybridAnalysis(res.hybridAnalysis || null);
     setQueryVectorPreview(res.queryVectorPreview || "");
     setActiveSql(res.sql || "");
     setBannerMsg(
-      `Executed 384-d pgvector HNSW cosine distance (<=>) search + Hybrid SQL lookup for "${qText}".`
+      `Searched the notes with pgvector cosine distance (<=>) for "${qText}".`
     );
   }
 
@@ -120,14 +123,18 @@ export default function IoTPortalPage() {
       }),
     }).then((r) => r.json());
 
+    if (res.error) {
+      setErrorMsg(res.error);
+      return;
+    }
     if (res.success) {
-      setNotes(res.notes);
+      setNotes((prev) => prev.map((n) => (n.note_id === noteId ? { ...n, ...res.note } : n)));
       setActiveSql(res.sql);
       setTriggerAuditLog({
         noteId,
         prev: res.previousUpdatedAt,
         next: res.newUpdatedAt,
-        trigger: res.triggerFired,
+        trigger: "trg_config_notes_updated_at",
       });
       setBannerMsg(
         `UPDATE configuration_notes (note_id=${noteId}) succeeded — Trigger trg_config_notes_updated_at automatically updated timestamp!`
@@ -171,11 +178,15 @@ export default function IoTPortalPage() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action: "delete", device_id: deviceId }),
     }).then((r) => r.json());
+    if (res.error) {
+      setErrorMsg(res.error);
+      return;
+    }
     if (res.success) {
       setDevices(res.devices);
       setActiveSql(res.sql);
       setBannerMsg(
-        `Transaction-safe DELETE executed for '${modelName}' (device_id=${deviceId}).`
+        `Deleted '${modelName}' (device_id=${deviceId}).`
       );
       await refreshDbCatalog();
     }
@@ -193,11 +204,15 @@ export default function IoTPortalPage() {
         notes: evalNotes,
       }),
     }).then((r) => r.json());
+    if (res.error) {
+      setErrorMsg(res.error);
+      return;
+    }
     if (res.success) {
       setCompatibility(res.compatibility);
       setActiveSql(res.sql);
       setBannerMsg(
-        `Stored Function fn_evaluate_voltage_safety() Verdict: "${res.safetyVerdict}"`
+        `Saved. Voltage check: "${res.safetyVerdict}"`
       );
       await refreshDbCatalog();
     }
@@ -328,7 +343,7 @@ export default function IoTPortalPage() {
             <span>
               {activeTab === "database"
                 ? "Viewing Backend Database (11 Tables / 3 Views)"
-                : `View Backend Database (${dbCatalog?.totalRows || 81} Rows / 11 Tables)`}
+                : `View Backend Database (${dbCatalog?.totalRows ?? "?"} Rows / 11 Tables)`}
             </span>
           </button>
 
@@ -392,7 +407,7 @@ export default function IoTPortalPage() {
           {[
             {
               title: `11 Normalized Tables (3NF)`,
-              sub: `50 Catalog Constraints | ${dbCatalog?.totalRows || 81} Populated Rows`,
+              sub: `50 Catalog Constraints | ${dbCatalog?.totalRows ?? "?"} Populated Rows`,
               accent: "#3B82F6",
               onClick: () => setActiveTab("database"),
             },
@@ -451,7 +466,7 @@ export default function IoTPortalPage() {
           {[
             {
               id: "compatibility",
-              label: "1. Hardware Compatibility Matrix (View + Stored Function)",
+              label: "1. Hardware Compatibility Matrix (View + Voltage Check)",
             },
             {
               id: "vector",
@@ -670,7 +685,7 @@ export default function IoTPortalPage() {
               </table>
             </div>
 
-            {/* Right Column: Stored Function Evaluator & New Matrix Entry */}
+            {/* Right Column: Voltage Check & New Matrix Entry */}
             <div
               style={{
                 backgroundColor: "#1E293B",
@@ -683,8 +698,7 @@ export default function IoTPortalPage() {
                 Evaluate Voltage Safety &amp; Log Test
               </h3>
               <div style={{ fontSize: "12px", color: "#94A3B8", marginBottom: "14px" }}>
-                Invokes PL/pgSQL logic{" "}
-                <code>fn_evaluate_voltage_safety(board_v, sensor_max_v)</code> and inserts into{" "}
+                Checks the board and sensor voltages, then inserts into{" "}
                 <code>compatibility</code>.
               </div>
 
@@ -819,11 +833,11 @@ export default function IoTPortalPage() {
           >
             <div style={{ marginBottom: "14px" }}>
               <h2 style={{ margin: 0, fontSize: "16.5px", color: "#38BDF8" }}>
-                AI Semantic Troubleshooting &amp; Compatibility Search (<code>pgvector</code> 384-d
+                Troubleshooting &amp; Compatibility Search (<code>pgvector</code> 384-d
                 HNSW Index <code>idx_config_notes_embedding_hnsw</code>)
               </h2>
               <div style={{ fontSize: "12.5px", color: "#94A3B8", marginTop: "4px" }}>
-                Encodes your natural-language query into a 384-dimensional unit vector, ranks{" "}
+                Encodes your question&apos;s keywords (not a trained AI model) into a 384-dimensional unit vector, ranks{" "}
                 <code>configuration_notes.embedding vector(384)</code> using PostgreSQL&apos;s
                 cosine distance operator (<code>&lt;=&gt;</code>), and cross-checks relational{" "}
                 <code>devices</code> &amp; <code>components</code> electrical specs.
@@ -854,10 +868,10 @@ export default function IoTPortalPage() {
               </div>
               <div>
                 <div style={{ fontWeight: 700, color: "#A78BFA" }}>
-                  Step 2: HNSW Graph Traversal
+                  Step 2: Nearest Notes
                 </div>
                 <div style={{ color: "#94A3B8" }}>
-                  <code>USING hnsw (embedding vector_cosine_ops)</code> (<code>m=16, ef=64</code>)
+                  <code>ORDER BY cn.embedding &lt;=&gt; qv.embedding LIMIT 4</code>
                 </div>
               </div>
               <div>
@@ -873,8 +887,7 @@ export default function IoTPortalPage() {
                   Step 4: Hybrid SQL Voltage Audit
                 </div>
                 <div style={{ color: "#94A3B8" }}>
-                  Joins <code>devices</code> + <code>components</code> &amp; runs{" "}
-                  <code>fn_evaluate_voltage_safety()</code>
+                  Reads <code>devices</code> + <code>components</code> &amp; compares voltages
                 </div>
               </div>
             </div>
@@ -1066,18 +1079,18 @@ export default function IoTPortalPage() {
                     }}
                   >
                     <div style={{ color: "#94A3B8", fontSize: "11px" }}>
-                      Stored Function <code>fn_evaluate_voltage_safety()</code>
+                      Voltage Check
                     </div>
                     <div
                       style={{
                         fontWeight: 700,
-                        color: hybridAnalysis.fnSafetyVerdict.startsWith("SAFE")
+                        color: hybridAnalysis.safetyVerdict.startsWith("SAFE")
                           ? "#34D399"
                           : "#FBBF24",
                         marginTop: "2px",
                       }}
                     >
-                      {hybridAnalysis.fnSafetyVerdict}
+                      {hybridAnalysis.safetyVerdict}
                     </div>
                   </div>
                 </div>
