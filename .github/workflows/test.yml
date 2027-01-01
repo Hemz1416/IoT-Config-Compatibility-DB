@@ -1,0 +1,33 @@
+name: tests
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: iot_config_db
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 20
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/iot_config_db
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f ../database/schema.sql -f ../database/seed_data.sql
+      - run: npm ci
+      - run: npm run build
+      - run: npm run embed
+      - run: |
+          npm start &
+          curl --retry 20 --retry-delay 1 --retry-connrefused -sf http://localhost:3000/api/devices > /dev/null
+          npm test
